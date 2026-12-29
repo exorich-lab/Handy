@@ -12,7 +12,7 @@
 use crate::controller::{AppController, OverlayPhase};
 use crate::i18n::{resolve_lang, t};
 use crate::macos_glass;
-use crate::settings::{OverlayPosition, OverlayStyle};
+use crate::settings::{OverlayPosition, OverlayStyle, Theme};
 use crate::ui::theme::{badge, GlassPalette};
 use gpui::*;
 use std::sync::atomic::Ordering;
@@ -33,6 +33,7 @@ pub struct OverlayView {
     last_visible: bool,
     last_streaming_size: bool,
     last_target_h: f64,
+    last_theme: Option<Theme>,
     pulse_tick: u64,
 }
 
@@ -72,6 +73,7 @@ impl OverlayView {
             last_visible: false,
             last_streaming_size: false,
             last_target_h: COMPACT_H,
+            last_theme: None,
             pulse_tick: 0,
         }
     }
@@ -130,6 +132,10 @@ impl Render for OverlayView {
             let s = self.ctrl.settings.lock().unwrap();
             (s.theme, s.overlay_style, s.ui_language)
         };
+        if self.last_theme != Some(theme_pref) {
+            self.last_theme = Some(theme_pref);
+            macos_glass::set_window_appearance(window, theme_pref);
+        }
         let lang = resolve_lang(ui_lang_pref);
         let p = GlassPalette::resolve(theme_pref, window);
         let ov = self.ctrl.overlay.lock().unwrap().clone();

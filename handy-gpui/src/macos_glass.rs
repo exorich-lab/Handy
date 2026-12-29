@@ -2,6 +2,7 @@
 //! `NSVisualEffectView` fallback), non-activating floating overlay panel
 //! configuration, CoreAudio mute, and Accessibility checks.
 
+use crate::settings::Theme;
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2::{class, msg_send, sel};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
@@ -324,6 +325,39 @@ pub fn show_and_focus_main_window(window: &gpui::Window) {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let _: () = msg_send![app, activateIgnoringOtherApps: Bool::YES];
             let _: () = msg_send![win, makeKeyAndOrderFront: std::ptr::null::<AnyObject>()];
+            let _: () = msg_send![win, release];
+        });
+    }
+}
+
+/// Sync native macOS `NSWindow.appearance` with the chosen Handy theme so
+/// `NSGlassEffectView` / `NSVisualEffectView` switches cleanly between Light Aqua
+/// and Dark Aqua glass regardless of the host macOS appearance.
+pub fn set_window_appearance(window: &gpui::Window, theme: Theme) {
+    let Some(ns_view) = ns_view_from_window(window) else {
+        return;
+    };
+    unsafe {
+        let ns_window: *mut AnyObject = msg_send![ns_view, window];
+        if ns_window.is_null() {
+            return;
+        }
+        let _: *mut AnyObject = msg_send![ns_window, retain];
+        let win_addr = ns_window as usize;
+        run_on_main_async(move || {
+            let win = win_addr as *mut AnyObject;
+            let appearance: *mut AnyObject = match theme {
+                Theme::System => std::ptr::null_mut(),
+                Theme::Light => {
+                    let name = objc2_foundation::NSString::from_str("NSAppearanceNameAqua");
+                    msg_send![class!(NSAppearance), appearanceNamed: &*name]
+                }
+                Theme::Dark => {
+                    let name = objc2_foundation::NSString::from_str("NSAppearanceNameDarkAqua");
+                    msg_send![class!(NSAppearance), appearanceNamed: &*name]
+                }
+            };
+            let _: () = msg_send![win, setAppearance: appearance];
             let _: () = msg_send![win, release];
         });
     }

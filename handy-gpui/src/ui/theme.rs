@@ -89,32 +89,33 @@ impl GlassPalette {
     pub fn light() -> Self {
         Self {
             is_dark: false,
-            window_tint: rgba(0xf4f7fc42),
-            sidebar_bg: rgba(0xffffff78),
-            card_bg: rgba(0xffffff8c),
-            card_hover_bg: rgba(0xffffffc8),
-            card_active_bg: rgba(0x0a7aff18),
-            pill_bg: rgba(0x0f172a0b),
-            input_bg: rgba(0xffffffb8),
-            border_subtle: rgba(0x0f172a12),
-            border_rim: rgba(0xffffffe0),
-            border_active: rgba(0x0a7aff70),
-            specular_top: rgba(0xffffffe8),
-            text_primary: rgba(0x0e1320ff),
-            text_secondary: rgba(0x1e293bb8),
-            text_muted: rgba(0x3341557c),
+            // Bright airy frosted pearl glass that stays luminous even over dark windows behind it.
+            window_tint: rgba(0xf1f5fbc8),
+            sidebar_bg: rgba(0xffffffb8),
+            card_bg: rgba(0xffffffdc),
+            card_hover_bg: rgba(0x0f172a12),
+            card_active_bg: rgba(0x0a7aff1c),
+            pill_bg: rgba(0x0f172a0f),
+            input_bg: rgba(0x0f172a0d),
+            border_subtle: rgba(0x0f172a18),
+            border_rim: rgba(0x0f172a20),
+            border_active: rgba(0x0a7aff78),
+            specular_top: rgba(0xffffffff),
+            text_primary: rgba(0x0f172aff),
+            text_secondary: rgba(0x334155e6),
+            text_muted: rgba(0x475569cc),
             accent: rgba(0x0a7affff),
-            accent_soft: rgba(0x0a7aff1c),
-            accent_text: rgba(0x0060d4ff),
-            accent_glow: rgba(0x0a7aff38),
-            success: rgba(0x059669ff),
-            success_soft: rgba(0x0596691a),
-            warning: rgba(0xd97706ff),
-            warning_soft: rgba(0xd977061c),
+            accent_soft: rgba(0x0a7aff1e),
+            accent_text: rgba(0x0058c4ff),
+            accent_glow: rgba(0x0a7aff34),
+            success: rgba(0x047857ff),
+            success_soft: rgba(0x0596691e),
+            warning: rgba(0xb45309ff),
+            warning_soft: rgba(0xf59e0b22),
             danger: rgba(0xe11d48ff),
-            danger_soft: rgba(0xe11d481c),
-            overlay_bg: rgba(0xfafcffb8),
-            overlay_rim: rgba(0xfffffff0),
+            danger_soft: rgba(0xe11d481e),
+            overlay_bg: rgba(0xf8fafce6),
+            overlay_rim: rgba(0x0f172a24),
         }
     }
 
@@ -467,10 +468,11 @@ pub fn setting_row(
         .gap(px(16.0))
         .child(
             div()
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(px(2.5))
-                .min_w_0()
                 .child(
                     div()
                         .text_size(px(13.5))

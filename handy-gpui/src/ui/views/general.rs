@@ -64,9 +64,11 @@ pub fn render_general(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.0))
+                .gap(px(14.0))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_col()
                         .gap(px(2.0))
@@ -87,18 +89,20 @@ pub fn render_general(
                                 .text_color(p.text_secondary)
                                 .child(t(
                                     lang,
-                                    "Enable Handy in Privacy & Security → Accessibility for global shortcuts and instant Cmd+V paste.",
-                                    "Включите Handy в «Конфиденциальность и безопасность → Универсальный доступ» для глобальных клавиш и вставки Cmd+V.",
+                                    "Enable Handy in Privacy & Security → Accessibility for global shortcuts and Cmd+V paste.",
+                                    "Включите Handy в «Универсальный доступ» для глобальных клавиш и вставки Cmd+V.",
                                 )),
                         ),
                 )
-                .child(glass_button(
-                    "open-ax-settings",
-                    p,
-                    t(lang, "Open Settings", "Открыть настройки"),
-                    true,
-                    |_, _, _| macos_glass::open_accessibility_settings(),
-                )),
+                .child(
+                    div().flex_shrink_0().child(glass_button(
+                        "open-ax-settings",
+                        p,
+                        t(lang, "Open Settings", "Настройки"),
+                        true,
+                        |_, _, _| macos_glass::open_accessibility_settings(),
+                    )),
+                ),
         );
     }
 

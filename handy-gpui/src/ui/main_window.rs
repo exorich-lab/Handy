@@ -100,6 +100,7 @@ pub struct MainWindow {
     tab: NavTab,
     last_revision: u64,
     last_tray_status: TrayStatus,
+    last_theme: Option<Theme>,
     model_filter: ModelFilter,
     history_filter: HistoryFilter,
     model_search: Entity<GlassTextInput>,
@@ -338,6 +339,7 @@ impl MainWindow {
             tab: NavTab::General,
             last_revision: 0,
             last_tray_status: TrayStatus::Idle,
+            last_theme: None,
             model_filter: ModelFilter::All,
             history_filter: HistoryFilter::All,
             model_search,
@@ -359,6 +361,10 @@ impl Render for MainWindow {
             let s = self.ctrl.settings.lock().unwrap();
             (s.theme, s.ui_language)
         };
+        if self.last_theme != Some(theme_pref) {
+            self.last_theme = Some(theme_pref);
+            macos_glass::set_window_appearance(window, theme_pref);
+        }
         let lang = resolve_lang(ui_lang_pref);
         let p = GlassPalette::resolve(theme_pref, window);
         let is_recording = self.ctrl.is_recording();
