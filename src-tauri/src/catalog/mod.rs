@@ -69,6 +69,53 @@ struct CatalogRoot {
     results: HashMap<String, ModelResults>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TinyAsrCatalog {
+    repository: String,
+    revision: String,
+    assets: TinyAsrCatalogAssets,
+    models: Vec<CatalogModel>,
+    #[serde(default)]
+    results: HashMap<String, ModelResults>,
+}
+
+#[derive(Deserialize)]
+struct TinyAsrCatalogAssets {
+    vad: CatalogFile,
+    lid: CatalogFile,
+    para: CatalogFile,
+}
+
+/// One shared TinyASR runtime asset (`silero_vad.onnx.gz`, `tinylid.bin.gz`,
+/// or `tinypar.tpar.gz`) hosted alongside the models on Hugging Face.
+pub struct TinyAsrAssetFile {
+    pub filename: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+}
+
+pub struct TinyAsrAssets {
+    pub repo_id: String,
+    pub revision: String,
+    pub vad: TinyAsrAssetFile,
+    pub lid: TinyAsrAssetFile,
+    pub para: TinyAsrAssetFile,
+}
+
+impl TinyAsrAssets {
+    pub fn mirror_file(&self, asset: &TinyAsrAssetFile) -> MirrorFile {
+        MirrorFile {
+            url: format!(
+                "https://huggingface.co/{}/resolve/{}/{}",
+                self.repo_id, self.revision, asset.filename
+            ),
+            sha256: asset.sha256.clone(),
+            size_bytes: asset.size_bytes,
+        }
+    }
+}
+
 /// One model as written in `catalog.json`. Only the fields Handy needs are
 /// declared; serde ignores the rest (license, parameters, …).
 #[derive(Deserialize)]
@@ -264,7 +311,7 @@ impl From<&CatalogModel> for ModelDescriptor {
             .map(|f| f.filename.clone())
             .unwrap_or_default();
         let ranking = HANDY_RANKING.iter().find(|(id, _, _)| *id == m.id);
-        let results = ROOT.results.get(&m.id);
+        let results = catalog_results(&m.id);
 
         ModelDescriptor {
             id: format!("{}/{}", m.repository, default_filename),
@@ -314,6 +361,37 @@ static ROOT: Lazy<CatalogRoot> = Lazy::new(|| {
     root
 });
 
+static TINYASR_ROOT: Lazy<TinyAsrCatalog> = Lazy::new(|| {
+    serde_json::from_str(include_str!("tinyasr.json"))
+        .expect("bundled tinyasr.json is valid JSON matching the catalog schema")
+});
+
+pub static TINYASR_ASSETS: Lazy<TinyAsrAssets> = Lazy::new(|| {
+    let to_asset = |f: &CatalogFile| TinyAsrAssetFile {
+        filename: f.filename.clone(),
+        size_bytes: f.size,
+        sha256: f.sha256.clone(),
+    };
+    TinyAsrAssets {
+        repo_id: TINYASR_ROOT.repository.clone(),
+        revision: TINYASR_ROOT.revision.clone(),
+        vad: to_asset(&TINYASR_ROOT.assets.vad),
+        lid: to_asset(&TINYASR_ROOT.assets.lid),
+        para: to_asset(&TINYASR_ROOT.assets.para),
+    }
+});
+
+fn catalog_results(id: &str) -> Option<&'static ModelResults> {
+    ROOT.results
+        .get(id)
+        .or_else(|| TINYASR_ROOT.results.get(id))
+}
+
+/// Whether `model_id` or `filename` refers to a TinyASR `.tzf` / `.tzf.gz` model.
+pub fn is_tinyasr_filename(filename: &str) -> bool {
+    filename.ends_with(".tzf.gz") || filename.ends_with(".tzf")
+}
+
 /// Transcription models: the only role Handy can load. Language ID, VAD and
 /// diarization models are published alongside them but produce no text.
 fn transcription_models() -> impl Iterator<Item = &'static CatalogModel> {
@@ -324,6 +402,7 @@ fn transcription_models() -> impl Iterator<Item = &'static CatalogModel> {
 /// the languages the frontend's picker offers (its `LANGUAGES`).
 static LANGUAGES: Lazy<HashSet<String>> = Lazy::new(|| {
     transcription_models()
+        .chain(TINYASR_ROOT.models.iter())
         .flat_map(|m| m.languages.iter().map(|l| language_identity(l)))
         .collect()
 });
@@ -337,6 +416,7 @@ pub fn offers_language(identity: &str) -> bool {
 pub static CATALOG: Lazy<Vec<ModelDescriptor>> = Lazy::new(|| {
     transcription_models()
         .filter(|m| m.is_offered())
+        .chain(TINYASR_ROOT.models.iter())
         .map(ModelDescriptor::from)
         .collect()
 });
@@ -387,6 +467,21 @@ pub struct MirrorFile {
 /// mirror only hosts default quants; a miss there just 404s and the caller
 /// reports it, so listing every quant here costs nothing.)
 pub fn mirror_fallbacks(model_id: &str) -> Vec<MirrorFile> {
+    if let Some((m, file)) = TINYASR_ROOT.models.iter().find_map(|m| {
+        m.files
+            .values()
+            .find(|f| format!("{}/{}", m.repository, f.filename) == model_id)
+            .map(|f| (m, f))
+    }) {
+        return vec![MirrorFile {
+            url: format!(
+                "https://huggingface.co/{}/resolve/{}/{}",
+                m.repository, m.revision, file.filename
+            ),
+            sha256: file.sha256.clone(),
+            size_bytes: file.size,
+        }];
+    }
     let Some((m, file)) = transcription_models()
         .filter(|m| m.is_offered())
         .find_map(|m| {

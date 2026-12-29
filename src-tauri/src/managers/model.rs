@@ -875,6 +875,9 @@ pub struct ModelManager {
     /// One language detector transfer at a time, however many downloads
     /// want it.
     detector_download: tokio::sync::Mutex<()>,
+    /// One shared TinyASR runtime-asset transfer at a time (`silero_vad.onnx`,
+    /// `tinylid.bin`, `tinypar.tpar`).
+    tinyasr_assets_download: tokio::sync::Mutex<()>,
 }
 
 impl ModelManager {
@@ -1079,6 +1082,7 @@ impl ModelManager {
             cancel_flags: Arc::new(Mutex::new(HashMap::new())),
             is_rescanning: Arc::new(AtomicBool::new(false)),
             detector_download: tokio::sync::Mutex::new(()),
+            tinyasr_assets_download: tokio::sync::Mutex::new(()),
         };
 
         // Migrate any bundled models to user directory
@@ -1321,6 +1325,18 @@ impl ModelManager {
 
         for model in models.values_mut() {
             if let ModelSource::HuggingFace { repo_id, revision } = &model.source {
+                if crate::catalog::is_tinyasr_filename(&model.filename) {
+                    let extracted = self.tinyasr_model_path(&model.filename);
+                    let model_ready = extracted.as_ref().is_some_and(|p| p.is_file())
+                        || hf_cached_path(repo_id, revision, &model.filename).is_some()
+                        || self.models_dir.join(&model.filename).is_file();
+                    let vad_ready = self.tinyasr_asset_ready(&crate::catalog::TINYASR_ASSETS.vad);
+                    let partial_path = self.models_dir.join(format!("{}.partial", model.filename));
+                    model.is_downloaded = model_ready && vad_ready;
+                    model.is_downloading = false;
+                    model.partial_size = partial_path.metadata().map(|m| m.len()).unwrap_or(0);
+                    continue;
+                }
                 // A models-dir copy counts too: mirror-fallback downloads land
                 // there, and it makes manual drop-ins of catalog files work.
                 let local_path = self.models_dir.join(&model.filename);
@@ -1555,10 +1571,12 @@ impl ModelManager {
             // including `.partial` downloads like "model.bin.partial" — is
             // skipped, since it ends in neither extension. The model ID is the
             // filename with its extension removed.
-            let (model_id, is_gguf) = if let Some(stem) = filename.strip_suffix(".bin") {
-                (stem.to_string(), false)
+            let (model_id, is_gguf, is_tzf) = if let Some(stem) = filename.strip_suffix(".bin") {
+                (stem.to_string(), false, false)
             } else if let Some(stem) = filename.strip_suffix(".gguf") {
-                (stem.to_string(), true)
+                (stem.to_string(), true, false)
+            } else if let Some(stem) = filename.strip_suffix(".tzf") {
+                (stem.to_string(), false, true)
             } else {
                 continue;
             };
@@ -1566,6 +1584,7 @@ impl ModelManager {
             // Skip predefined model files, and the language detector (a mirror
             // download lands here), which isn't a transcription model.
             if predefined_filenames.contains(&filename)
+                || filename == "tinylid.bin"
                 || crate::catalog::LANGUAGE_DETECTOR
                     .as_ref()
                     .is_some_and(|detector| detector.filename == filename)
@@ -1629,6 +1648,13 @@ impl ModelManager {
             // they stay "unknown" until transcribe-cpp reconciles them at load.
             let probe = if is_gguf {
                 GgufHeaderProber.probe_file(&path)
+            } else if is_tzf {
+                CapabilityProbe {
+                    verdict: Compatibility::Compatible,
+                    architecture: Some("tinyasr".to_string()),
+                    supports_streaming: Some(true),
+                    ..Default::default()
+                }
             } else {
                 CapabilityProbe::default()
             };
@@ -1822,6 +1848,12 @@ impl ModelManager {
     ) -> Result<()> {
         let model_id = model_info.id.clone();
         let filename = model_info.filename.clone();
+
+        if crate::catalog::is_tinyasr_filename(&filename) {
+            return self
+                .download_tinyasr_model(model_info, repo_id, revision)
+                .await;
+        }
 
         // Already in the shared cache (possibly from another tool), or dropped
         // into the models dir (mirror fallback / manual install)?
@@ -2230,9 +2262,11 @@ impl ModelManager {
         mirror: &crate::catalog::MirrorFile,
         cancel_token: CancellationToken,
     ) -> Result<bool> {
-        fs::create_dir_all(&self.models_dir)?;
         let model_path = self.models_dir.join(filename);
         let partial_path = self.models_dir.join(format!("{}.partial", filename));
+        if let Some(parent) = model_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
 
         if model_path.exists() {
             return Ok(true);
@@ -2393,11 +2427,15 @@ impl ModelManager {
             let mut deleted = Self::delete_hf_cache_file(repo_id, revision, &model_info.filename)?;
             // Also remove a models-dir copy (mirror fallback / manual drop-in)
             // and any resumable partial next to it.
-            for path in [
+            let mut extra_paths = vec![
                 self.models_dir.join(&model_info.filename),
                 self.models_dir
                     .join(format!("{}.partial", &model_info.filename)),
-            ] {
+            ];
+            if let Some(extracted) = self.tinyasr_model_path(&model_info.filename) {
+                extra_paths.push(extracted);
+            }
+            for path in extra_paths {
                 if path.exists() {
                     info!("Deleting model file at: {:?}", path);
                     fs::remove_file(&path)?;
@@ -2525,6 +2563,14 @@ impl ModelManager {
         }
 
         if let ModelSource::HuggingFace { repo_id, revision } = &model_info.source {
+            if crate::catalog::is_tinyasr_filename(&model_info.filename) {
+                return self.resolve_tinyasr_model_path(
+                    model_id,
+                    repo_id,
+                    revision,
+                    &model_info.filename,
+                );
+            }
             if let Some(path) = hf_cached_path(repo_id, revision, &model_info.filename) {
                 return Ok(path);
             }
@@ -2575,6 +2621,305 @@ impl ModelManager {
             let local = self.models_dir.join(&detector.filename);
             local.is_file().then_some(local)
         })
+    }
+
+    fn tinyasr_dir(&self) -> PathBuf {
+        self.models_dir.join("tinyasr")
+    }
+
+    /// Extracted filename under `models/tinyasr/` (strips folder prefix and `.gz`).
+    fn tinyasr_extracted_name(filename: &str) -> Option<String> {
+        let base = filename.rsplit('/').next()?;
+        let raw = base.strip_suffix(".gz").unwrap_or(base);
+        (!raw.is_empty()).then(|| raw.to_string())
+    }
+
+    fn tinyasr_model_path(&self, filename: &str) -> Option<PathBuf> {
+        if !crate::catalog::is_tinyasr_filename(filename) {
+            return None;
+        }
+        Some(
+            self.tinyasr_dir()
+                .join(Self::tinyasr_extracted_name(filename)?),
+        )
+    }
+
+    fn tinyasr_asset_path(&self, asset: &crate::catalog::TinyAsrAssetFile) -> PathBuf {
+        self.tinyasr_dir()
+            .join(Self::tinyasr_extracted_name(&asset.filename).expect("valid tinyasr asset name"))
+    }
+
+    fn tinyasr_asset_gz_source(&self, asset: &crate::catalog::TinyAsrAssetFile) -> Option<PathBuf> {
+        let assets = &*crate::catalog::TINYASR_ASSETS;
+        hf_cached_path(&assets.repo_id, &assets.revision, &asset.filename).or_else(|| {
+            let local = self.models_dir.join(&asset.filename);
+            local.is_file().then_some(local)
+        })
+    }
+
+    fn tinyasr_asset_ready(&self, asset: &crate::catalog::TinyAsrAssetFile) -> bool {
+        self.tinyasr_asset_path(asset).is_file() || self.tinyasr_asset_gz_source(asset).is_some()
+    }
+
+    fn gunzip_file_atomic(src: &Path, dst: &Path) -> Result<()> {
+        use flate2::read::GzDecoder;
+        use std::io::{BufReader, BufWriter};
+
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let tmp = dst.with_extension(format!(
+            "{}.extracting.{}",
+            dst.extension().and_then(|e| e.to_str()).unwrap_or("tmp"),
+            std::process::id()
+        ));
+        let result = (|| -> Result<()> {
+            let input = BufReader::new(fs::File::open(src)?);
+            let mut decoder = GzDecoder::new(input);
+            let mut output = BufWriter::new(fs::File::create(&tmp)?);
+            std::io::copy(&mut decoder, &mut output)?;
+            std::io::Write::flush(&mut output)?;
+            drop(output);
+            fs::rename(&tmp, dst)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        result
+    }
+
+    async fn gunzip_async(src: PathBuf, dst: PathBuf) -> Result<()> {
+        tokio::task::spawn_blocking(move || Self::gunzip_file_atomic(&src, &dst))
+            .await
+            .map_err(|e| anyhow::anyhow!("Decompression task panicked: {}", e))?
+    }
+
+    fn ensure_tinyasr_asset_extracted(
+        &self,
+        asset: &crate::catalog::TinyAsrAssetFile,
+    ) -> Result<bool> {
+        let dst = self.tinyasr_asset_path(asset);
+        if dst.is_file() {
+            return Ok(true);
+        }
+        let Some(src) = self.tinyasr_asset_gz_source(asset) else {
+            return Ok(false);
+        };
+        Self::gunzip_file_atomic(&src, &dst)?;
+        Ok(true)
+    }
+
+    async fn fetch_tinyasr_asset(
+        &self,
+        label: &str,
+        asset: &crate::catalog::TinyAsrAssetFile,
+        progress: ProgressTarget,
+        cancel_token: &CancellationToken,
+    ) -> Result<bool> {
+        let assets = &*crate::catalog::TINYASR_ASSETS;
+        let _single = tokio::select! {
+            guard = self.tinyasr_assets_download.lock() => guard,
+            _ = cancel_token.cancelled() => return Ok(false),
+        };
+        let dst = self.tinyasr_asset_path(asset);
+        if dst.is_file() {
+            return Ok(true);
+        }
+        if let Some(src) = self.tinyasr_asset_gz_source(asset) {
+            Self::gunzip_async(src, dst).await?;
+            return Ok(true);
+        }
+        let transfer = FileTransfer {
+            label,
+            repo_id: &assets.repo_id,
+            revision: &assets.revision,
+            filename: &asset.filename,
+            mirrors: vec![assets.mirror_file(asset)],
+            progress,
+        };
+        if !self.fetch_hf_file(&transfer, cancel_token).await? {
+            return Ok(false);
+        }
+        let src = self.tinyasr_asset_gz_source(asset).ok_or_else(|| {
+            anyhow::anyhow!("Downloaded TinyASR asset not found: {}", asset.filename)
+        })?;
+        Self::gunzip_async(src, dst).await?;
+        Ok(true)
+    }
+
+    async fn download_tinyasr_model(
+        &self,
+        model_info: &ModelInfo,
+        repo_id: String,
+        revision: String,
+    ) -> Result<()> {
+        let model_id = model_info.id.clone();
+        let filename = model_info.filename.clone();
+        let extracted_model = self
+            .tinyasr_model_path(&filename)
+            .ok_or_else(|| anyhow::anyhow!("Invalid TinyASR filename: {}", filename))?;
+        let assets = &*crate::catalog::TINYASR_ASSETS;
+
+        let model_gz = hf_cached_path(&repo_id, &revision, &filename).or_else(|| {
+            let local = self.models_dir.join(&filename);
+            local.is_file().then_some(local)
+        });
+        let model_ready = extracted_model.is_file() || model_gz.is_some();
+        let need_vad = !self.tinyasr_asset_path(&assets.vad).is_file();
+        let need_lid = !self.tinyasr_asset_path(&assets.lid).is_file();
+        let need_para = !self.tinyasr_asset_path(&assets.para).is_file();
+
+        if extracted_model.is_file() && !need_vad && !need_lid && !need_para {
+            self.update_download_status()?;
+            let _ = self.app_handle.emit("model-download-complete", &model_id);
+            return Ok(());
+        }
+
+        {
+            let mut models = self.available_models.lock().unwrap();
+            if let Some(model) = models.get_mut(&model_id) {
+                model.is_downloading = true;
+            }
+        }
+
+        let cancel_token = CancellationToken::new();
+        {
+            let mut flags = self.cancel_flags.lock().unwrap();
+            flags.insert(model_id.clone(), cancel_token.clone());
+        }
+
+        let mut cleanup = DownloadCleanup {
+            available_models: &self.available_models,
+            cancel_flags: &self.cancel_flags,
+            model_id: model_id.clone(),
+            disarmed: false,
+        };
+
+        let model_bytes = if model_ready {
+            0
+        } else {
+            crate::catalog::file_in_catalog(&filename, Some(&repo_id))
+                .map(|(_, file)| file.size_bytes)
+                .unwrap_or(model_info.size_mb * 1024 * 1024)
+        };
+        let asset_plan: Vec<(&str, &crate::catalog::TinyAsrAssetFile, bool)> = [
+            ("TinyASR VAD", &assets.vad, true),
+            (
+                "TinyASR language detector",
+                &assets.lid,
+                model_info.supports_language_detection,
+            ),
+            ("TinyASR paragrapher", &assets.para, false),
+        ]
+        .into_iter()
+        .filter(|(_, a, _)| !self.tinyasr_asset_path(a).is_file())
+        .collect();
+
+        let total_bytes: u64 =
+            asset_plan.iter().map(|(_, a, _)| a.size_bytes).sum::<u64>() + model_bytes;
+        let mut offset = 0u64;
+
+        for (label, asset, required) in asset_plan {
+            let progress = ProgressTarget {
+                model_id: model_id.clone(),
+                offset,
+                total: Some(total_bytes),
+            };
+            match self
+                .fetch_tinyasr_asset(label, asset, progress, &cancel_token)
+                .await
+            {
+                Ok(true) => offset += asset.size_bytes,
+                Ok(false) => {
+                    info!("TinyASR download cancelled for: {}", model_id);
+                    return Ok(());
+                }
+                Err(e) if required => return Err(e),
+                Err(e) => {
+                    warn!(
+                        "Optional {} download failed; continuing with {}: {:#}",
+                        label, model_id, e
+                    );
+                }
+            }
+        }
+
+        if !model_ready {
+            let transfer = FileTransfer {
+                label: &model_id,
+                repo_id: &repo_id,
+                revision: &revision,
+                filename: &filename,
+                mirrors: crate::catalog::mirror_fallbacks(&model_id),
+                progress: ProgressTarget {
+                    model_id: model_id.clone(),
+                    offset,
+                    total: Some(total_bytes),
+                },
+            };
+            if !self.fetch_hf_file(&transfer, &cancel_token).await? {
+                return Ok(());
+            }
+        }
+
+        if !extracted_model.is_file() {
+            let src = hf_cached_path(&repo_id, &revision, &filename)
+                .or_else(|| {
+                    let local = self.models_dir.join(&filename);
+                    local.is_file().then_some(local)
+                })
+                .ok_or_else(|| {
+                    anyhow::anyhow!("Downloaded TinyASR archive not found: {}", filename)
+                })?;
+            Self::gunzip_async(src, extracted_model).await?;
+        }
+
+        cleanup.disarmed = true;
+        self.update_download_status()?;
+        self.cancel_flags.lock().unwrap().remove(&model_id);
+        let _ = self.app_handle.emit("model-download-complete", &model_id);
+        info!("TinyASR model {} downloaded and extracted", model_id);
+        Ok(())
+    }
+
+    fn resolve_tinyasr_model_path(
+        &self,
+        model_id: &str,
+        repo_id: &str,
+        revision: &str,
+        filename: &str,
+    ) -> Result<PathBuf> {
+        let assets = &*crate::catalog::TINYASR_ASSETS;
+        if !self.ensure_tinyasr_asset_extracted(&assets.vad)? {
+            self.mark_model_unavailable(model_id);
+            return Err(anyhow::anyhow!(
+                "TinyASR VAD file (silero_vad.onnx) is missing; please re-download {}",
+                model_id
+            ));
+        }
+        // Best-effort lazy extraction for optional runtime assets cached in HF.
+        let _ = self.ensure_tinyasr_asset_extracted(&assets.lid);
+        let _ = self.ensure_tinyasr_asset_extracted(&assets.para);
+
+        let extracted = self
+            .tinyasr_model_path(filename)
+            .ok_or_else(|| anyhow::anyhow!("Invalid TinyASR filename: {}", filename))?;
+        if extracted.is_file() {
+            return Ok(extracted);
+        }
+        if let Some(src) = hf_cached_path(repo_id, revision, filename).or_else(|| {
+            let local = self.models_dir.join(filename);
+            local.is_file().then_some(local)
+        }) {
+            Self::gunzip_file_atomic(&src, &extracted)?;
+            return Ok(extracted);
+        }
+        self.mark_model_unavailable(model_id);
+        Err(anyhow::anyhow!(
+            "Complete TinyASR model file not found: {}",
+            model_id
+        ))
     }
 
     pub fn cancel_download(&self, model_id: &str) -> Result<()> {

@@ -8,6 +8,7 @@
 use super::protocol::{
     read_message, write_message, DeviceInfo, DeviceSelector, LoadedInfo, Request, Response,
 };
+use super::tinyasr_engine::{self, TinyAsrSession};
 use super::{CPU_ONLY_FLAG, LOG_LEVEL_ENV};
 use log::{debug, error, warn, LevelFilter, Log, Metadata, Record};
 use std::fs::File;
@@ -24,9 +25,14 @@ use transcribe_cpp::{
 pub(super) const LOG_LINE_PREFIX: &str = "\u{1}";
 
 /// A request as handed from the stdin reader to the main loop.
-struct Incoming {
-    request: Request,
-    pcm: Vec<f32>,
+pub(super) struct Incoming {
+    pub(super) request: Request,
+    pub(super) pcm: Vec<f32>,
+}
+
+enum LoadedSession {
+    TranscribeCpp(Session),
+    TinyAsr(Box<TinyAsrSession>),
 }
 
 pub fn run() -> i32 {
@@ -79,7 +85,7 @@ pub fn run() -> i32 {
     );
 
     let mut output = protocol_out;
-    let mut session: Option<(Session, LoadedInfo)> = None;
+    let mut session: Option<(LoadedSession, LoadedInfo)> = None;
 
     while let Ok(Incoming { request, pcm }) = requests.recv() {
         let finished_run = matches!(request, Request::Run { .. });
@@ -113,7 +119,7 @@ pub fn run() -> i32 {
                 }
             }
             Request::Run { options } => match session.as_mut() {
-                Some((session, info)) => {
+                Some((LoadedSession::TranscribeCpp(session), info)) => {
                     if inject_fault("run", info.on_gpu) {
                         injected_backend_error()
                     } else {
@@ -123,23 +129,48 @@ pub fn run() -> i32 {
                         }
                     }
                 }
+                Some((LoadedSession::TinyAsr(session), _)) => match session.run(&pcm, &options) {
+                    Ok(transcript) => Response::Transcript(transcript),
+                    Err(e) => Response::Error(e),
+                },
                 None => not_loaded(),
             },
             Request::StreamBegin { run, stream } => match session.as_mut() {
-                Some((session, info)) => match session.stream(&run, &stream) {
-                    Ok(stream) => {
+                Some((LoadedSession::TranscribeCpp(session), info)) => {
+                    match session.stream(&run, &stream) {
+                        Ok(stream) => {
+                            if write_message(&mut output, &Response::Ok, None).is_err() {
+                                return 1;
+                            }
+                            let on_gpu = info.on_gpu;
+                            if let Err(e) = serve_stream(stream, &requests, &mut output, on_gpu) {
+                                error!("Protocol write failed during stream: {}", e);
+                                return 1;
+                            }
+                            crate::memory::trim_freed_memory();
+                            continue;
+                        }
+                        Err(e) => run_error(e),
+                    }
+                }
+                Some((LoadedSession::TinyAsr(session), _)) => match session.begin_stream(&run) {
+                    Ok(stream_state) => {
                         if write_message(&mut output, &Response::Ok, None).is_err() {
                             return 1;
                         }
-                        let on_gpu = info.on_gpu;
-                        if let Err(e) = serve_stream(stream, &requests, &mut output, on_gpu) {
-                            error!("Protocol write failed during stream: {}", e);
+                        if let Err(e) = tinyasr_engine::serve_stream(
+                            session,
+                            stream_state,
+                            &requests,
+                            &mut output,
+                        ) {
+                            error!("Protocol write failed during TinyASR stream: {}", e);
                             return 1;
                         }
                         crate::memory::trim_freed_memory();
                         continue;
                     }
-                    Err(e) => run_error(e),
+                    Err(e) => Response::Error(e),
                 },
                 None => not_loaded(),
             },
@@ -281,7 +312,11 @@ fn load(
     path: &Path,
     backend: Backend,
     selector: DeviceSelector,
-) -> Result<(Session, LoadedInfo), String> {
+) -> Result<(LoadedSession, LoadedInfo), String> {
+    if tinyasr_engine::is_tinyasr_path(path) {
+        let (session, info) = TinyAsrSession::load(path)?;
+        return Ok((LoadedSession::TinyAsr(Box::new(session)), info));
+    }
     let device = match selector {
         DeviceSelector::Auto => None,
         DeviceSelector::Key(key) => {
@@ -349,7 +384,7 @@ fn load(
         supports_long_form: model.supports(Feature::LongForm),
         supports_vocabulary: model.supports(Feature::Vocabulary),
     };
-    Ok((session, info))
+    Ok((LoadedSession::TranscribeCpp(session), info))
 }
 
 /// Debug-build fault injection for exercising crash/hang recovery:

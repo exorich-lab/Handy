@@ -1,7 +1,6 @@
 import type { TFunction } from "i18next";
-import { catalog } from "@handy-computer/models";
 import type { ModelInfo } from "@/bindings";
-import { repoIdOf } from "@/lib/models/retired";
+import { findCatalogModel } from "@/lib/models/catalog";
 import {
   getTranslatedModelDescription,
   getTranslatedModelName,
@@ -20,16 +19,9 @@ const quantOf = (filename: string): string | null => {
   return match ? match[1].toUpperCase() : null;
 };
 
-const CATALOG_BY_REPO = new Map(
-  catalog.models
-    .filter((m) => m.role === "asr")
-    .map((m) => [m.repository, m] as const),
-);
-
-/** An app model as the table shows it, joined to its catalog entry by repo. */
+/** An app model as the table shows it, joined to its catalog entry. */
 export const toTableModel = (info: ModelInfo, t: TFunction): TableModel => {
-  const repo = repoIdOf(info);
-  const model = info.is_custom || !repo ? undefined : CATALOG_BY_REPO.get(repo);
+  const model = findCatalogModel(info);
   return {
     id: info.id,
     name: getTranslatedModelName(info, t),

@@ -1,10 +1,10 @@
 import {
-  catalog,
   modelMatchesLanguage,
   type CatalogModel,
   type MachineTier,
 } from "@handy-computer/models";
 import {
+  appCatalog,
   errorFor,
   geoMean,
   gradeFor,
@@ -50,7 +50,7 @@ export const makeGrading = (
       const error = averageError(m, langs);
       return error == null ? UNGRADED : gradeForError(error);
     },
-    wait: (m) => (m ? catalog.modelWaitSeconds(m, tier) : undefined),
+    wait: (m) => (m ? appCatalog.modelWaitSeconds(m, tier) : undefined),
     missing,
   };
 };

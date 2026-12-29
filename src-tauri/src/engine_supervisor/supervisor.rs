@@ -739,7 +739,9 @@ impl Owner {
 
     /// Whether a worker for `spec` registers only the CPU backends.
     fn cpu_only_worker(&self, spec: &LoadSpec) -> bool {
-        spec.cpu_only() || !self.shared.gpu_allowed
+        spec.cpu_only()
+            || !self.shared.gpu_allowed
+            || super::tinyasr_engine::is_tinyasr_path(&spec.path)
     }
 
     /// Start a worker for `spec` and load it there. A worker that may use the

@@ -5,17 +5,64 @@
 import {
   accuracyGrade,
   bestScore,
-  catalog,
+  catalog as baseCatalog,
+  createCatalog,
   languageIdentity,
+  modelFile,
   modelMatchesLanguage,
+  type CatalogData,
   type CatalogModel,
   type MachineTier,
 } from "@handy-computer/models";
+import tinyasrCatalog from "../../../src-tauri/src/catalog/tinyasr.json";
+import type { ModelInfo } from "@/bindings";
 import type { GradeLetter } from "@/components/shared/GradeChip";
+import { repoIdOf } from "./retired";
 
 export type { CatalogModel, MachineTier };
 
+export const appCatalog = createCatalog({
+  ...baseCatalog.data,
+  models: [
+    ...baseCatalog.data.models,
+    ...(tinyasrCatalog.models as unknown as CatalogModel[]),
+  ],
+  results: {
+    ...baseCatalog.data.results,
+    ...tinyasrCatalog.results,
+  },
+} as CatalogData);
+
+const catalog = appCatalog;
+
 const M = catalog.methodology;
+
+/** Backend ModelInfo id for a catalog entry's default file. */
+export const catalogInfoId = (model: CatalogModel): string =>
+  `${model.repository}/${modelFile(model).filename}`;
+
+const ASR_MODELS = catalog.models.filter((m) => m.role === "asr");
+const CATALOG_BY_INFO_ID = new Map(
+  ASR_MODELS.map((m) => [catalogInfoId(m), m] as const),
+);
+const REPO_COUNTS = new Map<string, number>();
+for (const m of ASR_MODELS) {
+  REPO_COUNTS.set(m.repository, (REPO_COUNTS.get(m.repository) ?? 0) + 1);
+}
+const CATALOG_BY_UNIQUE_REPO = new Map(
+  ASR_MODELS.filter((m) => REPO_COUNTS.get(m.repository) === 1).map(
+    (m) => [m.repository, m] as const,
+  ),
+);
+
+/** Match a backend ModelInfo to its catalog model (exact id, then unique repo for alt quants). */
+export const findCatalogModel = (info: ModelInfo): CatalogModel | undefined => {
+  if (info.is_custom) return undefined;
+  const byId = CATALOG_BY_INFO_ID.get(info.id);
+  if (byId) return byId;
+  const repo = repoIdOf(info);
+  return repo ? CATALOG_BY_UNIQUE_REPO.get(repo) : undefined;
+};
 
 /** Curated speech models. */
 export const CURATED_ASR: CatalogModel[] = catalog.curatedModels.filter(

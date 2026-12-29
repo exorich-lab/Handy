@@ -3,6 +3,7 @@
  * one spelling per language (no/nb → nb), compared and saved as is.
  */
 import { catalog, languageIdentity } from "@handy-computer/models";
+import tinyasrCatalog from "../../../src-tauri/src/catalog/tinyasr.json";
 
 /** `native` is the endonym, never translated. UI names: `languageName`. */
 export interface Language {
@@ -46,7 +47,10 @@ const endonym = (code: string): string => {
 
 // How many of the catalog's speech models hear each language.
 const SUPPORT = new Map<string, number>();
-for (const model of catalog.models.filter((m) => m.role === "asr"))
+for (const model of [
+  ...catalog.models.filter((m) => m.role === "asr"),
+  ...tinyasrCatalog.models,
+])
   for (const code of new Set(model.languages.map(languageIdentity)))
     SUPPORT.set(code, (SUPPORT.get(code) ?? 0) + 1);
 
