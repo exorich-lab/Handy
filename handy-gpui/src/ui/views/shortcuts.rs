@@ -2,6 +2,7 @@
 //! hold threshold, and interactive global hotkey recorder.
 
 use crate::controller::AppController;
+use crate::i18n::{resolve_lang, t};
 use crate::settings::ShortcutActivation;
 use crate::ui::theme::{
     divider, glass_button, glass_card, section_label, segmented_pill, setting_row, GlassPalette,
@@ -11,6 +12,7 @@ use std::sync::Arc;
 
 pub fn render_shortcuts(ctrl: &Arc<AppController>, p: &GlassPalette) -> Div {
     let settings = ctrl.settings.lock().unwrap().clone();
+    let lang = resolve_lang(settings.ui_language);
     let recording_id = ctrl.recording_shortcut_id.lock().unwrap().clone();
     let ctrl_act = Arc::clone(ctrl);
     let ctrl_hold = Arc::clone(ctrl);
@@ -20,15 +22,28 @@ pub fn render_shortcuts(ctrl: &Arc<AppController>, p: &GlassPalette) -> Div {
     // Activation behavior
     let mut act_card = glass_card(p).flex().flex_col().child(setting_row(
         p,
-        "Shortcut activation",
-        "Choose how your dictation hotkey starts and stops recording",
+        t(lang, "Shortcut activation", "Режим активации"),
+        t(
+            lang,
+            "Choose how your dictation hotkey starts and stops recording",
+            "Как горячая клавиша запускает и останавливает запись",
+        ),
         segmented_pill(
             "sc-activation",
             p,
             &[
-                (ShortcutActivation::Toggle, "Toggle"),
-                (ShortcutActivation::PushToTalk, "Push to Talk"),
-                (ShortcutActivation::HoldOrToggle, "Hold or Toggle"),
+                (
+                    ShortcutActivation::Toggle,
+                    t(lang, "Toggle", "Переключатель"),
+                ),
+                (
+                    ShortcutActivation::PushToTalk,
+                    t(lang, "Push to Talk", "Удержание"),
+                ),
+                (
+                    ShortcutActivation::HoldOrToggle,
+                    t(lang, "Hold or Toggle", "Удерж./Клик"),
+                ),
             ],
             settings.shortcut_activation,
             move |v, _, _| ctrl_act.update_settings(|s| s.shortcut_activation = v),
@@ -38,8 +53,12 @@ pub fn render_shortcuts(ctrl: &Arc<AppController>, p: &GlassPalette) -> Div {
     if settings.shortcut_activation == ShortcutActivation::HoldOrToggle {
         act_card = act_card.child(divider(p)).child(setting_row(
             p,
-            "Hold threshold",
-            "Presses longer than this stop on release; shorter taps lock recording on",
+            t(lang, "Hold threshold", "Порог удержания"),
+            t(
+                lang,
+                "Presses longer than this stop on release; shorter taps lock recording on",
+                "Дольше этого времени — запись до отпускания; короткое нажатие — переключатель",
+            ),
             segmented_pill(
                 "sc-hold-ms",
                 p,
@@ -59,7 +78,10 @@ pub fn render_shortcuts(ctrl: &Arc<AppController>, p: &GlassPalette) -> Div {
         div()
             .flex()
             .flex_col()
-            .child(section_label(p, "ACTIVATION MODE"))
+            .child(section_label(
+                p,
+                t(lang, "ACTIVATION MODE", "РЕЖИМ АКТИВАЦИИ"),
+            ))
             .child(act_card),
     );
 
@@ -91,15 +113,51 @@ pub fn render_shortcuts(ctrl: &Arc<AppController>, p: &GlassPalette) -> Div {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(if is_rec { p.danger } else { p.text_primary })
             .child(if is_rec {
-                "Press keys…".to_string()
+                t(lang, "Press keys…", "Нажмите клавиши…").to_string()
             } else {
                 format_hotkey_display(&binding.current_binding)
             });
 
+        let (b_name, b_desc) = match *key_id {
+            "transcribe" => (
+                t(lang, "Transcribe", "Диктовка").to_string(),
+                t(
+                    lang,
+                    "Start or stop voice dictation",
+                    "Запустить или остановить голосовую диктовку",
+                )
+                .to_string(),
+            ),
+            "transcribe_with_post_process" => (
+                t(
+                    lang,
+                    "Transcribe with Post-Processing",
+                    "Диктовка с ИИ-обработкой",
+                )
+                .to_string(),
+                t(
+                    lang,
+                    "Dictate and polish with AI",
+                    "Надиктовать и обработать текст через LLM",
+                )
+                .to_string(),
+            ),
+            "cancel" => (
+                t(lang, "Cancel", "Отмена").to_string(),
+                t(
+                    lang,
+                    "Cancel active recording or transcription",
+                    "Отменить текущую запись или расшифровку",
+                )
+                .to_string(),
+            ),
+            _ => (binding.name.clone(), binding.description.clone()),
+        };
+
         keys_card = keys_card.child(setting_row(
             p,
-            binding.name.clone(),
-            binding.description.clone(),
+            b_name,
+            b_desc,
             div()
                 .flex()
                 .items_center()
@@ -108,7 +166,11 @@ pub fn render_shortcuts(ctrl: &Arc<AppController>, p: &GlassPalette) -> Div {
                 .child(glass_button(
                     ("sc-rec", idx),
                     p,
-                    if is_rec { "Cancel" } else { "Record" },
+                    if is_rec {
+                        t(lang, "Cancel", "Отмена")
+                    } else {
+                        t(lang, "Record", "Назначить")
+                    },
                     is_rec,
                     move |_, _, _| {
                         if is_rec {
@@ -121,7 +183,7 @@ pub fn render_shortcuts(ctrl: &Arc<AppController>, p: &GlassPalette) -> Div {
                 .child(glass_button(
                     ("sc-reset", idx),
                     p,
-                    "Reset",
+                    t(lang, "Reset", "Сброс"),
                     false,
                     move |_, _, _| {
                         let id = id_reset.clone();
@@ -139,7 +201,10 @@ pub fn render_shortcuts(ctrl: &Arc<AppController>, p: &GlassPalette) -> Div {
         div()
             .flex()
             .flex_col()
-            .child(section_label(p, "GLOBAL HOTKEYS"))
+            .child(section_label(
+                p,
+                t(lang, "GLOBAL HOTKEYS", "ГЛОБАЛЬНЫЕ КЛАВИШИ"),
+            ))
             .child(keys_card),
     );
 

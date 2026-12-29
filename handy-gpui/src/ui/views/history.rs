@@ -2,6 +2,7 @@
 //! WAV playback, copy, star, re-transcribe, and delete.
 
 use crate::controller::AppController;
+use crate::i18n::{resolve_lang, t};
 use crate::paste::copy_to_clipboard;
 use crate::ui::input::GlassTextInput;
 use crate::ui::theme::{badge, glass_button, glass_card, segmented_pill, GlassPalette};
@@ -23,6 +24,7 @@ pub fn render_history(
     filter: HistoryFilter,
     on_filter: impl Fn(HistoryFilter, &mut Window, &mut App) + 'static + Clone,
 ) -> Div {
+    let lang = resolve_lang(ctrl.settings.lock().unwrap().ui_language);
     let entries = ctrl.history_entries.lock().unwrap().clone();
     let playing_id = ctrl.player.playing_id();
     let q = query.trim().to_lowercase();
@@ -55,14 +57,17 @@ pub fn render_history(
             .child(segmented_pill(
                 "hist-filter",
                 p,
-                &[(HistoryFilter::All, "All"), (HistoryFilter::Saved, "Saved")],
+                &[
+                    (HistoryFilter::All, t(lang, "All", "Все")),
+                    (HistoryFilter::Saved, t(lang, "Saved", "Сохранённые")),
+                ],
                 filter,
                 on_filter,
             ))
             .child(glass_button(
                 "hist-transcribe-file",
                 p,
-                "Transcribe File…",
+                t(lang, "Transcribe File…", "Расшифровать файл…"),
                 true,
                 move |_, _, _| {
                     let c = Arc::clone(&ctrl_file);
@@ -94,13 +99,17 @@ pub fn render_history(
                         .text_size(px(14.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.text_primary)
-                        .child("No transcriptions yet"),
+                        .child(t(lang, "No transcriptions yet", "Пока нет записей")),
                 )
                 .child(
                     div()
                         .text_size(px(12.0))
                         .text_color(p.text_secondary)
-                        .child("Press your dictation hotkey or drop an audio file above to see entries here."),
+                        .child(t(
+                            lang,
+                            "Press your dictation hotkey or drop an audio file above to see entries here.",
+                            "Нажмите клавишу диктовки или выберите аудиофайл выше — расшифровки появятся здесь.",
+                        )),
                 ),
         );
         return root;
@@ -114,7 +123,7 @@ pub fn render_history(
         let entry_id = entry.id;
         let is_saved = entry.saved;
         let is_polished = entry.post_processed_text.is_some();
-        let lang = entry.language.clone();
+        let entry_lang = entry.language.clone();
 
         let ctrl_play = Arc::clone(ctrl);
         let audio_path = entry.audio_path();
@@ -149,11 +158,15 @@ pub fn render_history(
                                         .text_color(p.text_muted)
                                         .child(time_str),
                                 )
-                                .when_some(lang, |d, l| {
+                                .when_some(entry_lang, |d, l| {
                                     d.child(badge(p.pill_bg, p.text_secondary, l.to_uppercase()))
                                 })
                                 .when(is_polished, |d| {
-                                    d.child(badge(p.accent_soft, p.accent_text, "AI Polished"))
+                                    d.child(badge(
+                                        p.accent_soft,
+                                        p.accent_text,
+                                        t(lang, "AI Polished", "Обработано ИИ"),
+                                    ))
                                 }),
                         )
                         .child(
@@ -165,7 +178,11 @@ pub fn render_history(
                                     d.child(glass_button(
                                         ("h-play", idx),
                                         p,
-                                        if is_playing { "Stop" } else { "Play" },
+                                        if is_playing {
+                                            t(lang, "Stop", "Стоп")
+                                        } else {
+                                            t(lang, "Play", "Слушать")
+                                        },
                                         is_playing,
                                         move |_, _, _| {
                                             let c_done = Arc::clone(&ctrl_play);
@@ -181,17 +198,24 @@ pub fn render_history(
                                 .child(glass_button(
                                     ("h-copy", idx),
                                     p,
-                                    "Copy",
+                                    t(lang, "Copy", "Копировать"),
                                     false,
                                     move |_, _, _| {
                                         let _ = copy_to_clipboard(&text_copy);
-                                        ctrl_copy.notify("Copied to clipboard", false);
+                                        ctrl_copy.notify(
+                                            t(lang, "Copied to clipboard", "Скопировано в буфер"),
+                                            false,
+                                        );
                                     },
                                 ))
                                 .child(glass_button(
                                     ("h-save", idx),
                                     p,
-                                    if is_saved { "Saved ★" } else { "Save" },
+                                    if is_saved {
+                                        t(lang, "Saved ★", "Сохранено ★")
+                                    } else {
+                                        t(lang, "Save", "Сохранить")
+                                    },
                                     is_saved,
                                     move |_, _, _| {
                                         let _ = ctrl_save.history.toggle_saved(entry_id);
@@ -202,7 +226,7 @@ pub fn render_history(
                                     d.child(glass_button(
                                         ("h-re", idx),
                                         p,
-                                        "Re-run",
+                                        t(lang, "Re-run", "Повторить"),
                                         false,
                                         move |_, _, _| {
                                             ctrl_re.retranscribe_history_entry(entry_re.clone());

@@ -10,6 +10,7 @@
 //! - Calm animated Transcribing / AI Polishing / Error pills.
 
 use crate::controller::{AppController, OverlayPhase};
+use crate::i18n::{resolve_lang, t};
 use crate::macos_glass;
 use crate::settings::{OverlayPosition, OverlayStyle};
 use crate::ui::theme::{badge, GlassPalette};
@@ -125,10 +126,11 @@ impl OverlayView {
 
 impl Render for OverlayView {
     fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let (theme_pref, style) = {
+        let (theme_pref, style, ui_lang_pref) = {
             let s = self.ctrl.settings.lock().unwrap();
-            (s.theme, s.overlay_style)
+            (s.theme, s.overlay_style, s.ui_language)
         };
+        let lang = resolve_lang(ui_lang_pref);
         let p = GlassPalette::resolve(theme_pref, window);
         let ov = self.ctrl.overlay.lock().unwrap().clone();
 
@@ -159,7 +161,7 @@ impl Render for OverlayView {
                     .detected_language
                     .as_deref()
                     .map(|l| l.to_uppercase())
-                    .unwrap_or_else(|| "AUTO".into());
+                    .unwrap_or_else(|| t(lang, "AUTO", "АВТО").into());
 
                 let text_w = (STREAM_W - STREAM_TEXT_PAD_X * 2.0 - 2.0) as f32;
                 let max_text_h =
@@ -179,7 +181,7 @@ impl Render for OverlayView {
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.text_muted)
                         .opacity(pulse)
-                        .child("Listening…")
+                        .child(t(lang, "Listening…", "Слушаю…"))
                         .into_any_element()
                 } else {
                     // Combine committed + tentative into one inline-wrapping StyledText
@@ -243,7 +245,11 @@ impl Render for OverlayView {
                                             .text_color(p.text_secondary)
                                             .truncate()
                                             .child(if ov.model_name.is_empty() {
-                                                SharedString::from("Live Dictation")
+                                                SharedString::from(t(
+                                                    lang,
+                                                    "Live Dictation",
+                                                    "Живая диктовка",
+                                                ))
                                             } else {
                                                 ov.model_name.into()
                                             }),
@@ -369,9 +375,9 @@ impl Render for OverlayView {
             }
             OverlayPhase::Transcribing | OverlayPhase::Polishing => {
                 let label = if ov.phase == OverlayPhase::Polishing {
-                    "Polishing with AI…"
+                    t(lang, "Polishing with AI…", "Обработка ИИ…")
                 } else {
-                    "Transcribing…"
+                    t(lang, "Transcribing…", "Расшифровка…")
                 };
                 let dot_color = if ov.phase == OverlayPhase::Polishing {
                     rgba(0xa78bfaff)

@@ -1,5 +1,6 @@
 //! Native macOS Menu Bar tray icon & quick menu (`tray-icon` + `muda`).
 
+use crate::i18n::{t, UiLang};
 use log::warn;
 use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use std::sync::mpsc;
@@ -32,6 +33,7 @@ pub struct TrayController {
     icon_trans: Option<Icon>,
     status_item: MenuItem,
     toggle_item: MenuItem,
+    lang: UiLang,
     action_rx: mpsc::Receiver<TrayAction>,
 }
 
@@ -43,16 +45,33 @@ fn load_icon(png_bytes: &[u8]) -> Option<Icon> {
 
 impl TrayController {
     /// Must be constructed on the macOS main thread after NSApplication is initialized.
-    pub fn new(visible: bool) -> Self {
+    pub fn new(visible: bool, lang: UiLang) -> Self {
         let icon_idle = load_icon(ICON_IDLE_PNG);
         let icon_rec = load_icon(ICON_REC_PNG);
         let icon_trans = load_icon(ICON_TRANS_PNG);
 
-        let open_item = MenuItem::with_id("open", "Open Handy", true, None);
-        let status_item = MenuItem::with_id("status", "Model: Not loaded", false, None);
-        let toggle_item = MenuItem::with_id("toggle", "Start Dictation", true, None);
-        let cancel_item = MenuItem::with_id("cancel", "Cancel Recording", true, None);
-        let quit_item = MenuItem::with_id("quit", "Quit Handy", true, None);
+        let open_item =
+            MenuItem::with_id("open", t(lang, "Open Handy", "Открыть Handy"), true, None);
+        let status_item = MenuItem::with_id(
+            "status",
+            t(lang, "Model: Not loaded", "Модель: не загружена"),
+            false,
+            None,
+        );
+        let toggle_item = MenuItem::with_id(
+            "toggle",
+            t(lang, "Start Dictation", "Начать диктовку"),
+            true,
+            None,
+        );
+        let cancel_item = MenuItem::with_id(
+            "cancel",
+            t(lang, "Cancel Recording", "Отменить запись"),
+            true,
+            None,
+        );
+        let quit_item =
+            MenuItem::with_id("quit", t(lang, "Quit Handy", "Выйти из Handy"), true, None);
 
         let menu = Menu::new();
         let _ = menu.append(&open_item);
@@ -108,6 +127,7 @@ impl TrayController {
             icon_trans,
             status_item,
             toggle_item,
+            lang,
             action_rx: rx,
         }
     }
@@ -121,22 +141,28 @@ impl TrayController {
     }
 
     pub fn set_status(&self, status: TrayStatus, model_label: &str) {
-        self.status_item.set_text(format!("Model: {model_label}"));
+        self.status_item.set_text(format!(
+            "{}: {model_label}",
+            t(self.lang, "Model", "Модель")
+        ));
         match status {
             TrayStatus::Idle => {
-                self.toggle_item.set_text("Start Dictation");
+                self.toggle_item
+                    .set_text(t(self.lang, "Start Dictation", "Начать диктовку"));
                 if let (Some(t), Some(icon)) = (&self.tray, &self.icon_idle) {
                     let _ = t.set_icon_with_as_template(Some(icon.clone()), true);
                 }
             }
             TrayStatus::Recording => {
-                self.toggle_item.set_text("Stop Dictation");
+                self.toggle_item
+                    .set_text(t(self.lang, "Stop Dictation", "Остановить диктовку"));
                 if let (Some(t), Some(icon)) = (&self.tray, &self.icon_rec) {
                     let _ = t.set_icon_with_as_template(Some(icon.clone()), true);
                 }
             }
             TrayStatus::Transcribing => {
-                self.toggle_item.set_text("Transcribing…");
+                self.toggle_item
+                    .set_text(t(self.lang, "Transcribing…", "Расшифровка…"));
                 if let (Some(t), Some(icon)) = (&self.tray, &self.icon_trans) {
                     let _ = t.set_icon_with_as_template(Some(icon.clone()), true);
                 }

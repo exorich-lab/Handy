@@ -2,6 +2,7 @@
 //! Metal-rendered views, floating toast banner, and live dictation footer.
 
 use crate::controller::{AppController, ModelLoadStatus};
+use crate::i18n::{resolve_lang, t, UiLang};
 use crate::macos_glass;
 use crate::settings::Theme;
 use crate::tray::{TrayAction, TrayController, TrayStatus};
@@ -30,32 +31,66 @@ pub enum NavTab {
 }
 
 impl NavTab {
-    const ALL: &'static [(Self, &'static str, &'static str)] = &[
-        (Self::General, "General", "Dictation, languages & audio"),
-        (Self::Models, "Models", "TinyASR INT4 & Whisper / Parakeet"),
-        (Self::History, "History", "Recordings, playback & files"),
-        (Self::PostProcessing, "AI Polish", "LLM cleanup & prompts"),
-        (Self::Shortcuts, "Shortcuts", "Global hotkeys & modes"),
-        (Self::Advanced, "Advanced", "Pasting, custom words & system"),
+    const ALL: &'static [Self] = &[
+        Self::General,
+        Self::Models,
+        Self::History,
+        Self::PostProcessing,
+        Self::Shortcuts,
+        Self::Advanced,
     ];
 
-    fn title(self) -> &'static str {
+    fn nav_label(self, lang: UiLang) -> &'static str {
         match self {
-            Self::General => "General",
-            Self::Models => "Models",
-            Self::History => "History",
-            Self::PostProcessing => "AI Post-Processing",
-            Self::Shortcuts => "Shortcuts",
-            Self::Advanced => "Advanced",
+            Self::General => t(lang, "General", "Общие"),
+            Self::Models => t(lang, "Models", "Модели"),
+            Self::History => t(lang, "History", "История"),
+            Self::PostProcessing => t(lang, "AI Polish", "ИИ-обработка"),
+            Self::Shortcuts => t(lang, "Shortcuts", "Клавиши"),
+            Self::Advanced => t(lang, "Advanced", "Дополнительно"),
         }
     }
 
-    fn subtitle(self) -> &'static str {
-        Self::ALL
-            .iter()
-            .find(|(t, _, _)| *t == self)
-            .map(|(_, _, sub)| *sub)
-            .unwrap_or("")
+    fn title(self, lang: UiLang) -> &'static str {
+        match self {
+            Self::General => t(lang, "General", "Общие"),
+            Self::Models => t(lang, "Models", "Модели"),
+            Self::History => t(lang, "History", "История"),
+            Self::PostProcessing => t(lang, "AI Post-Processing", "ИИ-обработка текста"),
+            Self::Shortcuts => t(lang, "Shortcuts", "Горячие клавиши"),
+            Self::Advanced => t(lang, "Advanced", "Дополнительно"),
+        }
+    }
+
+    fn subtitle(self, lang: UiLang) -> &'static str {
+        match self {
+            Self::General => t(
+                lang,
+                "Dictation, languages & audio",
+                "Диктовка, языки и звук",
+            ),
+            Self::Models => t(
+                lang,
+                "TinyASR INT4 & Whisper / Parakeet",
+                "TinyASR INT4, Whisper и Parakeet",
+            ),
+            Self::History => t(
+                lang,
+                "Recordings, playback & files",
+                "Записи, воспроизведение и файлы",
+            ),
+            Self::PostProcessing => t(
+                lang,
+                "LLM cleanup & prompts",
+                "Редактура через LLM и промпты",
+            ),
+            Self::Shortcuts => t(lang, "Global hotkeys & modes", "Глобальные хоткеи и режимы"),
+            Self::Advanced => t(
+                lang,
+                "Pasting, custom words & system",
+                "Вставка, словарь и система",
+            ),
+        }
     }
 }
 
@@ -82,7 +117,8 @@ impl MainWindow {
     pub fn new(ctrl: Arc<AppController>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         macos_glass::apply_main_window_glass(window);
         let settings = ctrl.settings.lock().unwrap().clone();
-        let tray = TrayController::new(settings.show_tray_icon);
+        let init_lang = resolve_lang(settings.ui_language);
+        let tray = TrayController::new(settings.show_tray_icon, init_lang);
         if settings.start_hidden {
             macos_glass::set_window_visible_no_activate(window, false);
         } else {
@@ -107,29 +143,44 @@ impl MainWindow {
             GlassTextInput::new(
                 cx,
                 "",
-                "Search 60+ models or languages (e.g. TinyASR, Russian, English)…",
+                t(
+                    init_lang,
+                    "Search 60+ models or languages (e.g. TinyASR, Russian, English)…",
+                    "Поиск среди 60+ моделей и языков (например, TinyASR, Русский)…",
+                ),
             )
             .on_change(move |_, _, _| ctrl_model_s.bump())
         });
         let ctrl_hist_s = Arc::clone(&ctrl);
         let history_search = cx.new(|cx| {
-            GlassTextInput::new(cx, "", "Search transcriptions…")
-                .on_change(move |_, _, _| ctrl_hist_s.bump())
+            GlassTextInput::new(
+                cx,
+                "",
+                t(init_lang, "Search transcriptions…", "Поиск по истории…"),
+            )
+            .on_change(move |_, _, _| ctrl_hist_s.bump())
         });
         let ctrl_cw = Arc::clone(&ctrl);
         let custom_word_input = cx.new(|cx| {
-            GlassTextInput::new(cx, "", "Add name or term (Enter to add)…").on_submit(
-                move |val, _, _| {
-                    let w = val.trim().to_string();
-                    if !w.is_empty() {
-                        ctrl_cw.update_settings(|s| {
-                            if !s.custom_words.contains(&w) {
-                                s.custom_words.push(w);
-                            }
-                        });
-                    }
-                },
+            GlassTextInput::new(
+                cx,
+                "",
+                t(
+                    init_lang,
+                    "Add name or term (Enter to add)…",
+                    "Имя или термин (Enter чтобы добавить)…",
+                ),
             )
+            .on_submit(move |val, _, _| {
+                let w = val.trim().to_string();
+                if !w.is_empty() {
+                    ctrl_cw.update_settings(|s| {
+                        if !s.custom_words.contains(&w) {
+                            s.custom_words.push(w);
+                        }
+                    });
+                }
+            })
         });
 
         let active_prov_id = settings.post_process_provider_id.clone();
@@ -304,7 +355,11 @@ impl MainWindow {
 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme_pref = self.ctrl.settings.lock().unwrap().theme;
+        let (theme_pref, ui_lang_pref) = {
+            let s = self.ctrl.settings.lock().unwrap();
+            (s.theme, s.ui_language)
+        };
+        let lang = resolve_lang(ui_lang_pref);
         let p = GlassPalette::resolve(theme_pref, window);
         let is_recording = self.ctrl.is_recording();
         let active_model_name = self.ctrl.active_model_display_name();
@@ -313,14 +368,15 @@ impl Render for MainWindow {
 
         let (dot_color, status_short) = match &model_status {
             ModelLoadStatus::Loaded(i) => (p.success, i.arch.clone()),
-            ModelLoadStatus::Loading(_) => (p.accent, "loading…".into()),
-            ModelLoadStatus::Error(_) => (p.danger, "error".into()),
-            ModelLoadStatus::Unloaded => (p.text_muted, "idle".into()),
+            ModelLoadStatus::Loading(_) => (p.accent, t(lang, "loading…", "загрузка…").into()),
+            ModelLoadStatus::Error(_) => (p.danger, t(lang, "error", "ошибка").into()),
+            ModelLoadStatus::Unloaded => (p.text_muted, t(lang, "idle", "ожидание").into()),
         };
 
         // Sidebar navigation items (Tahoe Liquid Glass capsules)
         let mut nav_list = div().flex().flex_col().gap(px(3.0)).px(px(10.0));
-        for &(tab, label, _sub) in NavTab::ALL {
+        for &tab in NavTab::ALL {
+            let label = tab.nav_label(lang);
             let active = self.tab == tab;
             let bg = if active {
                 if p.is_dark {
@@ -533,7 +589,8 @@ impl Render for MainWindow {
                 .unwrap_or_else(|| "option+space".into());
             let langs = if s.selected_language == "auto" {
                 format!(
-                    "Auto ({})",
+                    "{} ({})",
+                    t(lang, "Auto", "Авто"),
                     s.spoken_languages
                         .iter()
                         .map(|l| l.to_uppercase())
@@ -636,7 +693,11 @@ impl Render for MainWindow {
                                                                 div()
                                                                     .text_size(px(10.5))
                                                                     .text_color(p.text_muted)
-                                                                    .child("Voice Studio"),
+                                                                    .child(t(
+                                                                        lang,
+                                                                        "Voice Studio",
+                                                                        "Голосовая студия",
+                                                                    )),
                                                             ),
                                                     ),
                                             ),
@@ -761,9 +822,9 @@ impl Render for MainWindow {
                                                     .bg(rgba(0xffffffff)),
                                             )
                                             .child(if is_recording {
-                                                "Stop Dictation"
+                                                t(lang, "Stop Dictation", "Остановить")
                                             } else {
-                                                "Start Dictation"
+                                                t(lang, "Start Dictation", "Начать диктовку")
                                             }),
                                     ),
                             ),
@@ -803,13 +864,13 @@ impl Render for MainWindow {
                                             .text_size(px(18.5))
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(p.text_primary)
-                                            .child(self.tab.title()),
+                                            .child(self.tab.title(lang)),
                                     )
                                     .child(
                                         div()
                                             .text_size(px(11.5))
                                             .text_color(p.text_muted)
-                                            .child(self.tab.subtitle()),
+                                            .child(self.tab.subtitle(lang)),
                                     ),
                             )
                             .child(
@@ -822,9 +883,9 @@ impl Render for MainWindow {
                                         "header-theme",
                                         &p,
                                         &[
-                                            (Theme::System, "Auto"),
-                                            (Theme::Dark, "Dark"),
-                                            (Theme::Light, "Light"),
+                                            (Theme::System, t(lang, "Auto", "Авто")),
+                                            (Theme::Dark, t(lang, "Dark", "Тёмная")),
+                                            (Theme::Light, t(lang, "Light", "Светлая")),
                                         ],
                                         theme_pref,
                                         move |val, _, _| {

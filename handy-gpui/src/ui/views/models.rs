@@ -4,6 +4,7 @@
 
 use crate::catalog::{self, language_display_name, CatalogEntry};
 use crate::controller::{AppController, ModelLoadStatus};
+use crate::i18n::{resolve_lang, t, UiLang};
 use crate::models::DownloadState;
 use crate::ui::input::GlassTextInput;
 use crate::ui::theme::{
@@ -30,6 +31,7 @@ pub fn render_models(
     on_filter: impl Fn(ModelFilter, &mut Window, &mut App) + 'static + Clone,
 ) -> Div {
     let settings = ctrl.settings.lock().unwrap().clone();
+    let lang = resolve_lang(settings.ui_language);
     let downloaded = ctrl.downloaded_ids.lock().unwrap().clone();
     let downloads = ctrl.downloads.lock().unwrap().clone();
     let model_status = ctrl.model_status.lock().unwrap().clone();
@@ -117,11 +119,14 @@ pub fn render_models(
                     .child(glass_button(
                         "models-rescan",
                         p,
-                        "Rescan",
+                        t(lang, "Rescan", "Обновить"),
                         false,
                         move |_, _, _| {
                             ctrl_rescan.rescan_models();
-                            ctrl_rescan.notify("Rescanned local models", false);
+                            ctrl_rescan.notify(
+                                t(lang, "Rescanned local models", "Локальные модели обновлены"),
+                                false,
+                            );
                         },
                     )),
             )
@@ -135,10 +140,10 @@ pub fn render_models(
                         "model-filter",
                         p,
                         &[
-                            (ModelFilter::All, "All"),
+                            (ModelFilter::All, t(lang, "All", "Все")),
                             (ModelFilter::TinyAsr, "TinyASR (38)"),
-                            (ModelFilter::Installed, "Installed"),
-                            (ModelFilter::Streaming, "Live Stream"),
+                            (ModelFilter::Installed, t(lang, "Installed", "Установлены")),
+                            (ModelFilter::Streaming, t(lang, "Live Stream", "Поток")),
                         ],
                         filter,
                         on_filter,
@@ -148,7 +153,8 @@ pub fn render_models(
                             .text_size(px(11.5))
                             .text_color(p.text_muted)
                             .child(format!(
-                                "Graded for: {}",
+                                "{}: {}",
+                                t(lang, "Graded for", "Оценка для"),
                                 spoken
                                     .iter()
                                     .take(3)
@@ -173,6 +179,7 @@ pub fn render_models(
                 container = container.child(render_model_row(
                     ctrl,
                     p,
+                    lang,
                     entry,
                     &spoken,
                     is_active,
@@ -187,18 +194,30 @@ pub fn render_models(
         };
 
     if !installed_list.is_empty() {
-        root = root.child(render_section("INSTALLED", &installed_list, "inst"));
+        root = root.child(render_section(
+            t(lang, "INSTALLED", "УСТАНОВЛЕННЫЕ"),
+            &installed_list,
+            "inst",
+        ));
     }
     if !fits_list.is_empty() {
         root = root.child(render_section(
-            "RECOMMENDED FOR YOUR LANGUAGES",
+            t(
+                lang,
+                "RECOMMENDED FOR YOUR LANGUAGES",
+                "РЕКОМЕНДУЕМЫЕ ДЛЯ ВАШИХ ЯЗЫКОВ",
+            ),
             &fits_list,
             "fits",
         ));
     }
     if !other_list.is_empty() {
         let shown: Vec<&'static CatalogEntry> = other_list.into_iter().take(48).collect();
-        root = root.child(render_section("MORE MODELS", &shown, "more"));
+        root = root.child(render_section(
+            t(lang, "MORE MODELS", "ДРУГИЕ МОДЕЛИ"),
+            &shown,
+            "more",
+        ));
     }
     if installed_list.is_empty() && fits_list.is_empty() {
         root = root.child(
@@ -206,7 +225,11 @@ pub fn render_models(
                 .p(px(20.0))
                 .text_size(px(13.0))
                 .text_color(p.text_secondary)
-                .child("No models match your search. Try searching by language name (e.g. Russian, English, TinyASR)."),
+                .child(t(
+                    lang,
+                    "No models match your search. Try searching by language name (e.g. Russian, English, TinyASR).",
+                    "Ничего не найдено. Попробуйте искать по языку (например, Русский, English, TinyASR).",
+                )),
         );
     }
 
@@ -217,6 +240,7 @@ pub fn render_models(
 fn render_model_row(
     ctrl: &Arc<AppController>,
     p: &GlassPalette,
+    lang: UiLang,
     entry: &'static CatalogEntry,
     spoken: &[String],
     is_active: bool,
@@ -246,9 +270,15 @@ fn render_model_row(
     let action_area = if download.is_some() {
         let ctrl_c = Arc::clone(ctrl);
         let id = entry.id.clone();
-        glass_button((prefix, idx * 4 + 3), p, "Cancel", false, move |_, _, _| {
-            ctrl_c.cancel_download(&id);
-        })
+        glass_button(
+            (prefix, idx * 4 + 3),
+            p,
+            t(lang, "Cancel", "Отмена"),
+            false,
+            move |_, _, _| {
+                ctrl_c.cancel_download(&id);
+            },
+        )
         .into_any_element()
     } else if is_installed {
         let ctrl_use = Arc::clone(ctrl);
@@ -262,13 +292,23 @@ fn render_model_row(
                 badge(
                     p.accent_soft,
                     p.accent_text,
-                    if is_loading { "Loading…" } else { "Active" },
+                    if is_loading {
+                        t(lang, "Loading…", "Загрузка…")
+                    } else {
+                        t(lang, "Active", "Активна")
+                    },
                 )
                 .into_any_element()
             } else {
-                glass_button((prefix, idx * 4 + 1), p, "Use", true, move |_, _, _| {
-                    ctrl_use.select_and_load_model(id.clone());
-                })
+                glass_button(
+                    (prefix, idx * 4 + 1),
+                    p,
+                    t(lang, "Use", "Выбрать"),
+                    true,
+                    move |_, _, _| {
+                        ctrl_use.select_and_load_model(id.clone());
+                    },
+                )
                 .into_any_element()
             })
             .child(
@@ -285,7 +325,7 @@ fn render_model_row(
                     .text_color(p.text_muted)
                     .hover(|s| s.bg(p.danger_soft).text_color(p.danger))
                     .on_click(move |_, _, _| ctrl_del.delete_model(entry))
-                    .child("Delete"),
+                    .child(t(lang, "Delete", "Удалить")),
             )
             .into_any_element()
     } else {
@@ -293,7 +333,11 @@ fn render_model_row(
         glass_button(
             (prefix, idx * 4),
             p,
-            format!("Download · {} MB", entry.size_mb()),
+            format!(
+                "{} · {} MB",
+                t(lang, "Download", "Скачать"),
+                entry.size_mb()
+            ),
             entry.is_tinyasr,
             move |_, _, _| ctrl_dl.download_model(entry),
         )

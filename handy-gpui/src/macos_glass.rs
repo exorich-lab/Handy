@@ -341,6 +341,59 @@ pub fn set_dock_icon_visible(visible: bool) {
     }
 }
 
+const APP_ICON_PNG: &[u8] = include_bytes!("../../src-tauri/icons/icon.png");
+
+/// Explicitly set the macOS Dock & Cmd+Tab icon from embedded Handy artwork.
+/// Works both inside `Handy.app` and when launched directly via `cargo run`.
+pub fn set_application_dock_icon() {
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        if app.is_null() {
+            return;
+        }
+        let data: *mut AnyObject = msg_send![
+            class!(NSData),
+            dataWithBytes: APP_ICON_PNG.as_ptr() as *const c_void,
+            length: APP_ICON_PNG.len()
+        ];
+        if data.is_null() {
+            return;
+        }
+        let image: *mut AnyObject = msg_send![class!(NSImage), alloc];
+        let image: *mut AnyObject = msg_send![image, initWithData: data];
+        if !image.is_null() {
+            let _: () = msg_send![app, setApplicationIconImage: image];
+            let _: *mut AnyObject = msg_send![image, autorelease];
+        }
+    }
+}
+
+/// Read the primary macOS UI language from `[NSLocale preferredLanguages]` (e.g. `"ru-BY"`).
+pub fn system_preferred_language() -> Option<String> {
+    unsafe {
+        let langs: *mut AnyObject = msg_send![class!(NSLocale), preferredLanguages];
+        if langs.is_null() {
+            return None;
+        }
+        let count: usize = msg_send![langs, count];
+        if count == 0 {
+            return None;
+        }
+        let first: *mut AnyObject = msg_send![langs, objectAtIndex: 0usize];
+        if first.is_null() {
+            return None;
+        }
+        let cstr: *const std::os::raw::c_char = msg_send![first, UTF8String];
+        if cstr.is_null() {
+            return None;
+        }
+        std::ffi::CStr::from_ptr(cstr)
+            .to_str()
+            .ok()
+            .map(String::from)
+    }
+}
+
 /// Check macOS Accessibility permission (required for global shortcuts & Cmd+V paste).
 pub fn has_accessibility_permission() -> bool {
     #[link(name = "ApplicationServices", kind = "framework")]

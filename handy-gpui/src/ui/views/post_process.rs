@@ -2,6 +2,7 @@
 //! model & base URL inputs, and prompt library editor.
 
 use crate::controller::AppController;
+use crate::i18n::{resolve_lang, t};
 use crate::settings::LLMPrompt;
 use crate::ui::input::GlassTextInput;
 use crate::ui::theme::{
@@ -24,6 +25,7 @@ pub fn render_post_process(
     on_prompt_switched: impl Fn(String, &mut Window, &mut App) + 'static + Clone,
 ) -> Div {
     let settings = ctrl.settings.lock().unwrap().clone();
+    let lang = resolve_lang(settings.ui_language);
     let active_provider = settings.active_provider().cloned();
     let active_prompt = settings.active_prompt().cloned();
     let ctrl_en = Arc::clone(ctrl);
@@ -34,8 +36,12 @@ pub fn render_post_process(
     root = root.child(
         glass_card(p).child(setting_row(
             p,
-            "AI Post-Processing",
-            "Automatically polish transcripts with an LLM (or trigger on demand with Option+Shift+Space)",
+            t(lang, "AI Post-Processing", "ИИ-обработка текста"),
+            t(
+                lang,
+                "Automatically polish transcripts with an LLM (or trigger on demand with Option+Shift+Space)",
+                "Автоматически улучшать расшифровку через LLM (или по горячей клавише Option+Shift+Space)",
+            ),
             glass_switch("sw-pp-enabled", p, settings.post_process_enabled, move |_, _, _| {
                 ctrl_en.update_settings(|s| s.post_process_enabled = !s.post_process_enabled);
             }),
@@ -97,7 +103,7 @@ pub fn render_post_process(
                         .text_size(px(13.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.text_primary)
-                        .child("Provider"),
+                        .child(t(lang, "Provider", "Провайдер")),
                 )
                 .child(provider_pills),
         )
@@ -125,7 +131,7 @@ pub fn render_post_process(
                                         .text_size(px(12.0))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(p.text_secondary)
-                                        .child("API Key"),
+                                        .child(t(lang, "API Key", "API-ключ")),
                                 )
                                 .child(api_key_input.clone()),
                         )
@@ -140,7 +146,7 @@ pub fn render_post_process(
                                         .text_size(px(12.0))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(p.text_secondary)
-                                        .child("Model"),
+                                        .child(t(lang, "Model", "Модель")),
                                 )
                                 .child(model_input.clone()),
                         ),
@@ -170,7 +176,10 @@ pub fn render_post_process(
         div()
             .flex()
             .flex_col()
-            .child(section_label(p, "PROVIDER & MODEL"))
+            .child(section_label(
+                p,
+                t(lang, "PROVIDER & MODEL", "ПРОВАЙДЕР И МОДЕЛЬ"),
+            ))
             .child(api_card),
     );
 
@@ -214,14 +223,14 @@ pub fn render_post_process(
     prompt_pills = prompt_pills.child(glass_button(
         "pp-add-prompt",
         p,
-        "+ New Prompt",
+        t(lang, "+ New Prompt", "+ Новый промпт"),
         false,
         move |_, w, cx| {
             let id = format!("prompt_{}", chrono::Utc::now().timestamp_millis());
             ctrl_add.update_settings(|s| {
                 s.post_process_prompts.push(LLMPrompt {
                     id: id.clone(),
-                    name: "Custom Prompt".into(),
+                    name: t(lang, "Custom Prompt", "Свой промпт").into(),
                     prompt: "Improve this transcript:\n\n${output}".into(),
                 });
                 s.post_process_selected_prompt_id = Some(id.clone());
@@ -239,7 +248,7 @@ pub fn render_post_process(
         div()
             .flex()
             .flex_col()
-            .child(section_label(p, "PROMPTS"))
+            .child(section_label(p, t(lang, "PROMPTS", "ПРОМПТЫ")))
             .child(
                 glass_card(p)
                     .p(px(16.0))
@@ -257,7 +266,7 @@ pub fn render_post_process(
                                 d.child(glass_button(
                                     "pp-del-prompt",
                                     p,
-                                    "Delete Prompt",
+                                    t(lang, "Delete Prompt", "Удалить промпт"),
                                     false,
                                     move |_, w, cx| {
                                         if let Some(id) = del_id.clone() {
@@ -284,11 +293,11 @@ pub fn render_post_process(
                             .flex()
                             .flex_col()
                             .gap(px(5.0))
-                            .child(
-                                div().text_size(px(11.5)).text_color(p.text_muted).child(
-                                    "Use ${output} where the transcript should be inserted.",
-                                ),
-                            )
+                            .child(div().text_size(px(11.5)).text_color(p.text_muted).child(t(
+                                lang,
+                                "Use ${output} where the transcript should be inserted.",
+                                "Используйте ${output} в месте подстановки расшифровки.",
+                            )))
                             .child(prompt_body_input.clone()),
                     ),
             ),

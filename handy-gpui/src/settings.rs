@@ -167,6 +167,15 @@ pub enum AutoSubmitKey {
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
+pub enum UiLanguage {
+    #[default]
+    Auto,
+    Ru,
+    En,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
 pub enum Theme {
     #[default]
     System,
@@ -274,6 +283,8 @@ pub struct AppSettings {
     pub mute_while_recording: bool,
     #[serde(default)]
     pub append_trailing_space: bool,
+    #[serde(default)]
+    pub ui_language: UiLanguage,
     #[serde(default)]
     pub theme: Theme,
     #[serde(default = "default_true")]
@@ -479,6 +490,7 @@ impl Default for AppSettings {
             post_process_selected_prompt_id: default_selected_prompt(),
             mute_while_recording: false,
             append_trailing_space: false,
+            ui_language: UiLanguage::Auto,
             theme: Theme::System,
             show_tray_icon: true,
             paste_delay_ms: default_paste_delay_ms(),

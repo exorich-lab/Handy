@@ -3,9 +3,10 @@
 
 use crate::catalog::{self, language_display_name, POPULAR_LANGUAGES};
 use crate::controller::{AppController, ModelLoadStatus, OverlayPhase};
+use crate::i18n::{resolve_lang, t};
 use crate::macos_glass;
 use crate::paste::copy_to_clipboard;
-use crate::settings::{OverlayPosition, OverlayStyle, SoundTheme, Theme};
+use crate::settings::{OverlayPosition, OverlayStyle, SoundTheme, Theme, UiLanguage};
 use crate::ui::overlay::waveform_bars;
 use crate::ui::theme::{
     badge, divider, glass_button, glass_card, glass_switch, keycap_row, section_label,
@@ -21,6 +22,7 @@ pub fn render_general(
     on_open_models: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     let settings = ctrl.settings.lock().unwrap().clone();
+    let lang = resolve_lang(settings.ui_language);
     let model_status = ctrl.model_status.lock().unwrap().clone();
     let ov = ctrl.overlay.lock().unwrap().clone();
     let devices = ctrl.input_devices.lock().unwrap().clone();
@@ -32,13 +34,21 @@ pub fn render_general(
 
     let (status_label, status_bg, status_fg) = match &model_status {
         ModelLoadStatus::Loaded(info) => (
-            format!("Ready · {}", info.device),
+            format!("{} · {}", t(lang, "Ready", "Готово"), info.device),
             p.success_soft,
             p.success,
         ),
-        ModelLoadStatus::Loading(_) => ("Loading model…".into(), p.accent_soft, p.accent_text),
-        ModelLoadStatus::Error(e) => (format!("Error: {e}"), p.danger_soft, p.danger),
-        ModelLoadStatus::Unloaded => ("Idle".into(), p.pill_bg, p.text_muted),
+        ModelLoadStatus::Loading(_) => (
+            t(lang, "Loading model…", "Загрузка модели…").into(),
+            p.accent_soft,
+            p.accent_text,
+        ),
+        ModelLoadStatus::Error(e) => (
+            format!("{}: {e}", t(lang, "Error", "Ошибка")),
+            p.danger_soft,
+            p.danger,
+        ),
+        ModelLoadStatus::Unloaded => (t(lang, "Idle", "Ожидание").into(), p.pill_bg, p.text_muted),
     };
 
     let mut root = div().flex().flex_col().gap(px(18.0)).w_full();
@@ -65,19 +75,27 @@ pub fn render_general(
                                 .text_size(px(13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.text_primary)
-                                .child("Accessibility permission needed"),
+                                .child(t(
+                                    lang,
+                                    "Accessibility permission needed",
+                                    "Нужен доступ к Универсальному доступу",
+                                )),
                         )
                         .child(
                             div()
                                 .text_size(px(11.5))
                                 .text_color(p.text_secondary)
-                                .child("Enable Handy in Privacy & Security → Accessibility for global shortcuts and instant Cmd+V paste."),
+                                .child(t(
+                                    lang,
+                                    "Enable Handy in Privacy & Security → Accessibility for global shortcuts and instant Cmd+V paste.",
+                                    "Включите Handy в «Конфиденциальность и безопасность → Универсальный доступ» для глобальных клавиш и вставки Cmd+V.",
+                                )),
                         ),
                 )
                 .child(glass_button(
                     "open-ax-settings",
                     p,
-                    "Open Settings",
+                    t(lang, "Open Settings", "Открыть настройки"),
                     true,
                     |_, _, _| macos_glass::open_accessibility_settings(),
                 )),
@@ -126,7 +144,11 @@ pub fn render_general(
                                     d.child(badge(p.accent_soft, p.accent_text, "TinyASR INT4"))
                                 })
                                 .when(active_catalog.is_some_and(|m| m.supports_streaming), |d| {
-                                    d.child(badge(p.success_soft, p.success, "Live Stream"))
+                                    d.child(badge(
+                                        p.success_soft,
+                                        p.success,
+                                        t(lang, "Live Stream", "Поток"),
+                                    ))
                                 }),
                         )
                         .child(
@@ -147,7 +169,7 @@ pub fn render_general(
                         .child(glass_button(
                             "hero-switch-model",
                             p,
-                            "Models",
+                            t(lang, "Models", "Модели"),
                             false,
                             on_open_models,
                         ))
@@ -191,9 +213,9 @@ pub fn render_general(
                                 .hover(|s| s.opacity(0.92))
                                 .on_click(move |_, _, _| ctrl_rec.toggle_dictation(false))
                                 .child(if is_recording {
-                                    "Stop Dictation"
+                                    t(lang, "Stop Dictation", "Остановить")
                                 } else {
-                                    "Start Dictation"
+                                    t(lang, "Start Dictation", "Начать диктовку")
                                 }),
                         ),
                 ),
@@ -207,7 +229,7 @@ pub fn render_general(
         let preview_text = if recording_now {
             let live = format!("{}{}", ov.committed, ov.tentative);
             if live.is_empty() {
-                "Listening… speak now".to_string()
+                t(lang, "Listening… speak now", "Слушаю… говорите").to_string()
             } else {
                 live
             }
@@ -216,6 +238,7 @@ pub fn render_general(
         };
         let copy_text = preview_text.clone();
         let ctrl_copy = Arc::clone(ctrl);
+        let copied_msg = t(lang, "Copied to clipboard", "Скопировано в буфер");
         hero = hero.child(
             div()
                 .rounded(px(14.0))
@@ -247,11 +270,11 @@ pub fn render_general(
                 .child(glass_button(
                     "hero-copy-last",
                     p,
-                    "Copy",
+                    t(lang, "Copy", "Копировать"),
                     false,
                     move |_, _, _| {
                         let _ = copy_to_clipboard(&copy_text);
-                        ctrl_copy.notify("Copied to clipboard", false);
+                        ctrl_copy.notify(copied_msg, false);
                     },
                 )),
         );
@@ -308,7 +331,11 @@ pub fn render_general(
                     let c = c_owned.clone();
                     ctrl_l.update_settings(|s| s.selected_language = c);
                 })
-                .child(language_display_name(code)),
+                .child(if code == "auto" {
+                    t(lang, "Auto", "Авто")
+                } else {
+                    language_display_name(code)
+                }),
         );
     }
 
@@ -355,61 +382,81 @@ pub fn render_general(
                         }
                     });
                 })
-                .child(language_display_name(code)),
+                .child(if code == "auto" {
+                    t(lang, "Auto", "Авто")
+                } else {
+                    language_display_name(code)
+                }),
         );
     }
 
     root = root.child(
-        div().flex().flex_col().child(section_label(p, "LANGUAGES")).child(
-            glass_card(p)
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .px(px(16.0))
-                        .py(px(12.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .text_size(px(13.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.text_primary)
-                                .child("Active recognition language"),
-                        )
-                        .child(lang_chips),
-                )
-                .child(divider(p))
-                .child(
-                    div()
-                        .px(px(16.0))
-                        .py(px(12.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.0))
-                                .child(
-                                    div()
-                                        .text_size(px(13.5))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(p.text_primary)
-                                        .child("Languages I speak"),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.5))
-                                        .text_color(p.text_secondary)
-                                        .child("Restricts Auto language detection to only these languages and drives model grading."),
-                                ),
-                        )
-                        .child(spoken_chips),
-                ),
-        ),
+        div()
+            .flex()
+            .flex_col()
+            .child(section_label(p, t(lang, "LANGUAGES", "ЯЗЫКИ")))
+            .child(
+                glass_card(p)
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .px(px(16.0))
+                            .py(px(12.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_size(px(13.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.text_primary)
+                                    .child(t(
+                                        lang,
+                                        "Active recognition language",
+                                        "Язык распознавания",
+                                    )),
+                            )
+                            .child(lang_chips),
+                    )
+                    .child(divider(p))
+                    .child(
+                        div()
+                            .px(px(16.0))
+                            .py(px(12.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(p.text_primary)
+                                            .child(t(
+                                                lang,
+                                                "Languages I speak",
+                                                "Языки, на которых я говорю",
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .text_color(p.text_secondary)
+                                            .child(t(
+                                                lang,
+                                                "Restricts Auto language detection to only these languages and drives model grading.",
+                                                "Ограничивает автоопределение только этими языками и формирует оценки моделей.",
+                                            )),
+                                    ),
+                            )
+                            .child(spoken_chips),
+                    ),
+            ),
     );
 
     // Microphone & Sound Feedback
@@ -438,7 +485,7 @@ pub fn render_general(
                 .text_size(px(12.0))
                 .text_color(p.text_primary)
                 .on_click(move |_, _, _| ctrl_m.update_settings(|s| s.selected_microphone = None))
-                .child("System Default"),
+                .child(t(lang, "System Default", "По умолчанию")),
         );
         for (i, dev) in devices.iter().enumerate() {
             let active = settings.selected_microphone.as_deref() == Some(dev.name.as_str());
@@ -479,12 +526,16 @@ pub fn render_general(
     let ctrl_ov_style = Arc::clone(ctrl);
     let ctrl_ov_pos = Arc::clone(ctrl);
     let ctrl_theme = Arc::clone(ctrl);
+    let ctrl_ui_lang = Arc::clone(ctrl);
 
     root = root.child(
         div()
             .flex()
             .flex_col()
-            .child(section_label(p, "AUDIO & FEEDBACK"))
+            .child(section_label(
+                p,
+                t(lang, "AUDIO & FEEDBACK", "ЗВУК И МИКРОФОН"),
+            ))
             .child(
                 glass_card(p)
                     .flex()
@@ -501,15 +552,19 @@ pub fn render_general(
                                     .text_size(px(13.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(p.text_primary)
-                                    .child("Microphone"),
+                                    .child(t(lang, "Microphone", "Микрофон")),
                             )
                             .child(mic_pills),
                     )
                     .child(divider(p))
                     .child(setting_row(
                         p,
-                        "Audio feedback",
-                        "Play subtle chimes when recording starts and stops",
+                        t(lang, "Audio feedback", "Звуковой отклик"),
+                        t(
+                            lang,
+                            "Play subtle chimes when recording starts and stops",
+                            "Короткий сигнал при старте и остановке записи",
+                        ),
                         glass_switch("sw-audio-fb", p, settings.audio_feedback, move |_, _, _| {
                             ctrl_af.update_settings(|s| s.audio_feedback = !s.audio_feedback);
                         }),
@@ -517,8 +572,12 @@ pub fn render_general(
                     .child(divider(p))
                     .child(setting_row(
                         p,
-                        "Sound theme",
-                        "Choose the recording chime style",
+                        t(lang, "Sound theme", "Звуковая тема"),
+                        t(
+                            lang,
+                            "Choose the recording chime style",
+                            "Выберите стиль звукового сигнала",
+                        ),
                         segmented_pill(
                             "sound-theme",
                             p,
@@ -537,8 +596,16 @@ pub fn render_general(
                     .child(divider(p))
                     .child(setting_row(
                         p,
-                        "Mute system audio while recording",
-                        "Temporarily mute macOS output via CoreAudio during dictation",
+                        t(
+                            lang,
+                            "Mute system audio while recording",
+                            "Приглушать звук системы при записи",
+                        ),
+                        t(
+                            lang,
+                            "Temporarily mute macOS output via CoreAudio during dictation",
+                            "Временно отключает звук macOS через CoreAudio во время диктовки",
+                        ),
                         glass_switch(
                             "sw-mute-rec",
                             p,
@@ -558,22 +625,29 @@ pub fn render_general(
         div()
             .flex()
             .flex_col()
-            .child(section_label(p, "LIQUID GLASS & OVERLAY"))
+            .child(section_label(
+                p,
+                t(lang, "LIQUID GLASS & OVERLAY", "ОКНО ДИКТОВКИ И ОФОРМЛЕНИЕ"),
+            ))
             .child(
                 glass_card(p)
                     .flex()
                     .flex_col()
                     .child(setting_row(
                         p,
-                        "Recording overlay",
-                        "Floating macOS Liquid Glass capsule with real-time live preview",
+                        t(lang, "Recording overlay", "Окно диктовки"),
+                        t(
+                            lang,
+                            "Floating macOS Liquid Glass capsule with real-time live preview",
+                            "Плавающее стеклянное окно с живым текстом во время речи",
+                        ),
                         segmented_pill(
                             "ov-style",
                             p,
                             &[
-                                (OverlayStyle::Live, "Live Preview"),
-                                (OverlayStyle::Minimal, "Compact"),
-                                (OverlayStyle::None, "Off"),
+                                (OverlayStyle::Live, t(lang, "Live Preview", "Живой текст")),
+                                (OverlayStyle::Minimal, t(lang, "Compact", "Компактно")),
+                                (OverlayStyle::None, t(lang, "Off", "Выкл")),
                             ],
                             settings.overlay_style,
                             move |v, _, _| ctrl_ov_style.update_settings(|s| s.overlay_style = v),
@@ -582,14 +656,18 @@ pub fn render_general(
                     .child(divider(p))
                     .child(setting_row(
                         p,
-                        "Overlay position",
-                        "Anchor the floating pill at the top or bottom of your active display",
+                        t(lang, "Overlay position", "Позиция окна диктовки"),
+                        t(
+                            lang,
+                            "Anchor the floating pill at the top or bottom of your active display",
+                            "Закрепить плавающее окно вверху или внизу активного экрана",
+                        ),
                         segmented_pill(
                             "ov-pos",
                             p,
                             &[
-                                (OverlayPosition::Bottom, "Bottom"),
-                                (OverlayPosition::Top, "Top"),
+                                (OverlayPosition::Bottom, t(lang, "Bottom", "Снизу")),
+                                (OverlayPosition::Top, t(lang, "Top", "Сверху")),
                             ],
                             settings.overlay_position,
                             move |v, _, _| ctrl_ov_pos.update_settings(|s| s.overlay_position = v),
@@ -598,18 +676,43 @@ pub fn render_general(
                     .child(divider(p))
                     .child(setting_row(
                         p,
-                        "Appearance",
-                        "Adaptive macOS Liquid Glass tint",
+                        t(lang, "Appearance", "Тема оформления"),
+                        t(
+                            lang,
+                            "Adaptive macOS Liquid Glass tint",
+                            "Адаптивный оттенок macOS Liquid Glass",
+                        ),
                         segmented_pill(
                             "app-theme",
                             p,
                             &[
-                                (Theme::System, "System"),
-                                (Theme::Dark, "Dark"),
-                                (Theme::Light, "Light"),
+                                (Theme::System, t(lang, "System", "Система")),
+                                (Theme::Dark, t(lang, "Dark", "Тёмная")),
+                                (Theme::Light, t(lang, "Light", "Светлая")),
                             ],
                             settings.theme,
                             move |v, _, _| ctrl_theme.update_settings(|s| s.theme = v),
+                        ),
+                    ))
+                    .child(divider(p))
+                    .child(setting_row(
+                        p,
+                        t(lang, "Interface language", "Язык интерфейса"),
+                        t(
+                            lang,
+                            "Auto detects your macOS system language",
+                            "Авто определяет язык из настроек macOS",
+                        ),
+                        segmented_pill(
+                            "app-ui-lang",
+                            p,
+                            &[
+                                (UiLanguage::Auto, t(lang, "Auto", "Авто")),
+                                (UiLanguage::Ru, "Русский"),
+                                (UiLanguage::En, "English"),
+                            ],
+                            settings.ui_language,
+                            move |v, _, _| ctrl_ui_lang.update_settings(|s| s.ui_language = v),
                         ),
                     )),
             ),

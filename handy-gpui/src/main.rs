@@ -5,6 +5,7 @@ mod catalog;
 mod controller;
 mod engine;
 mod history;
+mod i18n;
 mod macos_glass;
 mod models;
 mod paste;
@@ -24,7 +25,7 @@ fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
     let ctrl = AppController::new();
-    let show_tray = ctrl.settings.lock().unwrap().show_tray_icon;
+    let ui_lang = i18n::resolve_lang(ctrl.settings.lock().unwrap().ui_language);
     let main_win_slot: Arc<Mutex<Option<WindowHandle<MainWindow>>>> = Arc::new(Mutex::new(None));
     let reopen_slot = Arc::clone(&main_win_slot);
 
@@ -40,6 +41,8 @@ fn main() {
     log::info!("Starting GPUI application run loop...");
     app.run(move |cx: &mut App| {
         log::info!("GPUI application finished launching, opening windows...");
+        macos_glass::set_dock_icon_visible(true);
+        macos_glass::set_application_dock_icon();
         cx.activate(true);
 
         // Keep standard macOS Cmd+Q / Edit menu bindings responsive.
@@ -48,17 +51,12 @@ fn main() {
             items: vec![
                 MenuItem::os_submenu("Services", SystemMenuType::Services),
                 MenuItem::separator(),
-                MenuItem::action("Quit Handy", Quit),
+                MenuItem::action(i18n::t(ui_lang, "Quit Handy", "Выйти из Handy"), Quit),
             ],
             disabled: false,
         }]);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
-
-        if show_tray {
-            // Keep Dock icon visible while the main window is open; user can toggle in Advanced.
-            macos_glass::set_dock_icon_visible(true);
-        }
 
         // 1. Open main Liquid Glass window
         // Use Transparent on macOS 26+ so native NSGlassEffectView renders cleanly without
